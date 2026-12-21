@@ -1,8 +1,8 @@
-"""Public HTTP / SOCKS5 proxy (optional username/password). Every connection is handed to ocproxy's
-SOCKS5 port inside the VPN.
+"""Public HTTP / SOCKS5 proxy (optional username/password). Connections are made from the container, whose
+default route points into the VPN's tun device while it is connected.
 
-Hostnames are not resolved locally: they are passed to ocproxy as-is and resolved with the DNS servers
-the VPN pushes, so internal names work too.
+Hostnames are resolved by the container, whose resolv.conf uses the DNS servers the VPN pushes while it is
+connected, so internal names work too.
 
 While the VPN is down, connections are refused, or with the fallback_direct setting made directly from the
 container (resolved with the container's own DNS, so internal names will not work).
@@ -16,7 +16,6 @@ import struct
 
 log = logging.getLogger("proxy")
 
-UPSTREAM = ("127.0.0.1", 11080)  # ocproxy -D 11080
 BUF = 65536
 
 
@@ -26,43 +25,12 @@ class UpstreamError(Exception):
         self.code = code  # SOCKS5 reply code
 
 
-async def open_upstream(host, port, fallback_direct=False):
-    """Connect to host:port through ocproxy and return (reader, writer). If ocproxy is not running (the VPN
-    is down), connect directly when fallback_direct is set, otherwise refuse."""
-    try:
-        r, w = await asyncio.wait_for(asyncio.open_connection(*UPSTREAM), 5)
-    except (OSError, asyncio.TimeoutError):
-        if fallback_direct:
-            return await open_direct(host, port)
+async def open_upstream(host, port, vpn_up, fallback_direct=False):
+    """Connect to host:port and return (reader, writer). While the VPN is down, connect anyway when
+    fallback_direct is set (the route then goes out of the host's own network), otherwise refuse."""
+    if not vpn_up and not fallback_direct:
         raise UpstreamError(1, "VPN is not connected, and direct connections are turned off")
-    try:
-        w.write(b"\x05\x01\x00")
-        await w.drain()
-        if await r.readexactly(2) != b"\x05\x00":
-            raise UpstreamError(1, "upstream SOCKS handshake failed")
-        try:
-            ip = ipaddress.ip_address(host)
-            addr = (b"\x01" if ip.version == 4 else b"\x04") + ip.packed
-        except ValueError:
-            hb = host.encode("idna")
-            addr = b"\x03" + bytes([len(hb)]) + hb
-        w.write(b"\x05\x01\x00" + addr + struct.pack(">H", port))
-        await w.drain()
-        head = await asyncio.wait_for(r.readexactly(4), 30)
-        if head[1] != 0:
-            raise UpstreamError(head[1], f"connect to {host}:{port} failed (SOCKS reply {head[1]})")
-        atyp = head[3]
-        n = {1: 4, 4: 16}.get(atyp)
-        if n is None:
-            n = (await r.readexactly(1))[0]
-        await r.readexactly(n + 2)
-        return r, w
-    except (asyncio.IncompleteReadError, asyncio.TimeoutError, OSError) as e:
-        w.close()
-        raise UpstreamError(1, f"connect to {host}:{port} failed: {e!r}")
-    except UpstreamError:
-        w.close()
-        raise
+    return await open_direct(host, port)
 
 
 async def open_direct(host, port):
@@ -106,8 +74,9 @@ def _check(cfg, user, pw):
 
 
 class ProxyServer:
-    def __init__(self, get_config):
+    def __init__(self, get_config, vpn_up):
         self.get_config = get_config
+        self.vpn_up = vpn_up
 
     async def start(self, http_port, socks_port, host="0.0.0.0"):
         await asyncio.start_server(self._http, host, http_port)
@@ -164,7 +133,7 @@ class ProxyServer:
             w.close()
             return
         try:
-            ur, uw = await open_upstream(host, port, cfg["fallback_direct"])
+            ur, uw = await open_upstream(host, port, self.vpn_up(), cfg["fallback_direct"])
         except UpstreamError as e:
             log.debug("%s", e)
             w.write(bytes([5, e.code, 0, 1]) + b"\0" * 6)
@@ -227,7 +196,7 @@ class ProxyServer:
                       "\r\nConnection: close\r\n\r\n").encode("latin-1")
 
         try:
-            ur, uw = await open_upstream(host, port, cfg["fallback_direct"])
+            ur, uw = await open_upstream(host, port, self.vpn_up(), cfg["fallback_direct"])
         except UpstreamError as e:
             body = str(e).encode()
             w.write(b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\n"

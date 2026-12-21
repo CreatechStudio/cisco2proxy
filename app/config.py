@@ -27,10 +27,12 @@ DEFAULTS = {
     "proxy_user": "",
     "proxy_pass": "",
     "fallback_direct": False,  # VPN down: True = proxy connects directly, False = proxy refuses connections
+    "wg_enabled": False,       # run the WireGuard server (wg0)
+    "wg_endpoint": "",         # host:port clients connect to; empty = the admin page's host and port 51820
 }
 
 INT_FIELDS = ("max_retries", "retry_interval", "sso_login_timeout")
-BOOL_FIELDS = ("auto_connect", "proxy_auth", "fallback_direct")
+BOOL_FIELDS = ("auto_connect", "proxy_auth", "fallback_direct", "wg_enabled")
 
 _lock = threading.Lock()
 _config = dict(DEFAULTS)

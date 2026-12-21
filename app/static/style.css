@@ -130,6 +130,22 @@ label.check { display: flex; gap: 8px; align-items: center; color: var(--ink); f
 .totp-bar { width: 80px; height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
 .totp-bar span { display: block; height: 100%; background: var(--ok); transition: width 1s linear; }
 
+.wg-peers ul { list-style: none; margin: 0 0 12px; padding: 0; }
+.wg-peers li {
+  display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid #EEF1F4;
+  font-size: 14px; font-variant-numeric: tabular-nums;
+}
+.wg-peers li .peer-name { font-weight: 600; }
+.wg-peers li .hint { flex: 1; }
+.wg-dialog { border: 1px solid var(--line); border-radius: 10px; padding: 20px 24px; max-width: 560px; width: calc(100% - 32px); }
+.wg-dialog::backdrop { background: rgb(28 36 48 / .45); }
+.wg-qr { display: grid; place-items: center; margin: 14px 0; }
+.wg-qr svg { display: block; }
+.wg-dialog pre {
+  background: var(--bg); border-radius: 6px; padding: 10px 12px; font-size: 12px;
+  overflow-x: auto; white-space: pre; margin: 0 0 14px;
+}
+.wg-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .save-bar { display: flex; align-items: center; gap: 14px; padding-top: 18px; }
 
 /* ---------- log ---------- */

@@ -1,5 +1,5 @@
-"""VPN supervisor: runs openconnect with the userspace ocproxy tunnel (no NET_ADMIN needed), answers its
-login prompts, and reconnects when the connection drops."""
+"""VPN supervisor: runs openconnect on a tun device (configured by net.py), answers its login prompts, and
+reconnects when the connection drops."""
 import asyncio
 import collections
 import logging
@@ -13,11 +13,12 @@ import bark
 import config
 import sso
 import totp
+from net import NetError, net
 from browser import BrowserLoginError
 
 log = logging.getLogger("vpn")
 
-OCPROXY_PORT = 11080
+TUNSCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tunscript.sh")
 STABLE_SECONDS = 60  # a drop after this long counts as a fresh drop and resets the failure count
 IP_RE = re.compile(r"(?:Connected as|Configured as) ([0-9a-fA-F.:]+)")
 
@@ -50,6 +51,7 @@ class VPNManager:
             "connected_since": self.connected_since, "failures": self.failures,
             "max_retries": cfg["max_retries"], "last_error": self.last_error,
             "auth_mode": cfg["auth_mode"], "server": cfg["server"], "fallback_direct": cfg["fallback_direct"],
+            "net_error": net.error,
         }
 
     async def _set(self, state, **kw):
@@ -81,6 +83,8 @@ class VPNManager:
             raise ValueError("Set the server address first")
         if cfg["auth_mode"] == "password" and not cfg["username"]:
             raise ValueError("Password login needs a username")
+        if not net.ready:
+            raise ValueError(net.error or "Network setup is not ready")
         if self._task and not self._task.done():
             return
         self.desired = True
@@ -98,6 +102,7 @@ class VPNManager:
                 pass
             self._task = None
         await self._kill()
+        await net.tun_down()
         await self.browser.close()
         await self._set("idle", ip=None, connected_since=None)
         await self.log("Disconnected")
@@ -157,8 +162,7 @@ class VPNManager:
 
     async def _attempt(self, cfg):
         """Connect once. Returns (seconds the tunnel was up, 0 if never; openconnect's last output line)."""
-        cmd = ["openconnect", "--protocol=anyconnect", "--script-tun",
-               "--script", f"ocproxy -D {OCPROXY_PORT} -k 30"]
+        cmd = ["openconnect", "--protocol=anyconnect", "--interface", "tun0", "--script", TUNSCRIPT]
         cookie = None
         server = cfg["server"]
         if cfg["auth_mode"] == "sso":
@@ -182,12 +186,11 @@ class VPNManager:
             await proc.stdin.drain()
 
         session = _Session(self, cfg, proc)
-        watcher = asyncio.create_task(self._watch_port(proc))
         try:
             await session.read_output()
             await proc.wait()
         finally:
-            watcher.cancel()
+            await net.tun_down()
         if session.fatal:
             raise FatalError(session.fatal)
         connected_for = time.time() - self.connected_since if self.connected_since else 0
@@ -195,19 +198,22 @@ class VPNManager:
         self.connected_since = None
         return connected_for, session.last_line
 
-    async def _watch_port(self, proc):
-        """Once ocproxy's SOCKS port accepts connections, the tunnel is usable."""
-        while proc.returncode is None:
+    async def _tun_event(self, info):
+        """A line from tunscript.sh: the tunnel came up or went away."""
+        if info["reason"] == "connect":
             try:
-                _, w = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", OCPROXY_PORT), 2)
-                w.close()
-                if self.state != "connected":
-                    await self._set("connected", connected_since=time.time(), last_error="")
-                    await self.log(f"Connected, VPN address {self.ip or 'unknown'}. Proxy is ready")
-            except (OSError, asyncio.TimeoutError):
-                if self.state == "connected":
-                    await self._set("connecting", connected_since=None)
-            await asyncio.sleep(2)
+                await net.tun_up(info)
+            except NetError as e:
+                await self.log(f"Could not set up the tunnel: {e}")
+                return await self._kill()
+            self.ip = info["ip"] or self.ip
+            await self._set("connected", connected_since=time.time(), last_error="")
+            dns = ", ".join(info["dns"]) or "none"
+            await self.log(f"Connected, VPN address {self.ip or 'unknown'}, DNS {dns}. Proxy and WireGuard are ready")
+        elif info["reason"] == "disconnect":
+            await net.tun_down()
+            if self.state == "connected":
+                await self._set("connecting", connected_since=None)
 
     async def _browser_login(self, login_url, final_url, names, err_name):
         await self._set("waiting_login")
@@ -253,6 +259,8 @@ class _Session:
     async def _line(self, line):
         if not line.strip():
             return
+        if line.startswith("c2p-tun "):
+            return await self.mgr._tun_event(_parse_tun(line))
         await self.mgr.log(f"[openconnect] {line}")
         if not line.startswith(("Failed to complete authentication", "Failed to open HTTPS connection")):
             self.last_line = line.strip()  # keep the specific reason, not openconnect's generic last words
@@ -298,3 +306,12 @@ class _Session:
             await self.mgr.log("Sent the TOTP code")
             return await self._send(code)
         await self._abort(f"Server asks for more input but no TOTP secret is set: {prompt}")
+
+
+def _parse_tun(line):
+    """c2p-tun reason=... dev=... ip=... mtu=... gw=... dns=a,b domain=rest of the line"""
+    head, _, domain = line.partition(" domain=")
+    info = dict(kv.split("=", 1) for kv in head.split()[1:] if "=" in kv)
+    info["dns"] = [d for d in info.get("dns", "").split(",") if d]
+    info["domain"] = domain.strip()
+    return info

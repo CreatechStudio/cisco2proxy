@@ -1,11 +1,12 @@
 # cisco2proxy
 
 Put a Cisco AnyConnect / Secure Client VPN in a Docker container and use it as an **HTTP or SOCKS5 proxy**,
-instead of letting it take over all of your machine's traffic.
+or as a **WireGuard server**, instead of letting it take over all of your machine's traffic.
 
 Typical use: you need your university's or company's VPN to reach lab machines or internal sites, but the
 VPN is full-tunnel and makes everything else slow. With cisco2proxy, only the apps you point at the proxy
-go through the VPN. Everything else stays on your normal connection.
+go through the VPN. Everything else stays on your normal connection. WireGuard carries UDP too, which the
+proxies cannot.
 
 ## Features
 
@@ -21,8 +22,8 @@ go through the VPN. Everything else stays on your normal connection.
   so internal names work. While the VPN is down, the proxy either blocks connections or, if you allow it,
   connects directly.
 - **Admin web page** for settings, status, logs and the web login, protected by a password.
-- **No special privileges.** The tunnel runs in user space ([ocproxy](https://github.com/cernekee/ocproxy)),
-  so the container needs no `NET_ADMIN` and no `/dev/net/tun`.
+- **WireGuard server.** Add clients on the admin page and scan the QR code or download the `.conf`. Their
+  IPv4 traffic, TCP and UDP, goes through the VPN, with the VPN's DNS.
 
 ## Quick start
 
@@ -42,6 +43,7 @@ Then point your apps at the proxy:
 |--------|----------------------------|
 | HTTP   | `http://localhost:8080`    |
 | SOCKS5 | `socks5h://localhost:1080` |
+| WireGuard | UDP port `51820`, see below |
 
 ```bash
 curl -x socks5h://localhost:1080 http://intranet.example.edu/
@@ -52,6 +54,25 @@ Use `socks5h://` (not `socks5://`) where you can, so names are resolved inside t
 
 To route only some sites through the VPN in your browser, use a PAC file or an extension such as
 FoxyProxy or SwitchyOmega.
+
+## WireGuard
+
+Tick **Run a WireGuard server** on the admin page, save, then **Add client** for each device. The page
+shows a QR code for the WireGuard mobile apps and a `.conf` file for the desktop apps.
+
+- Clients get `AllowedIPs = 0.0.0.0/0`: all of their IPv4 traffic, TCP and UDP, goes through the VPN.
+  To send only some networks through it, edit `AllowedIPs` in the client's config.
+- Their DNS is `10.13.13.1`, the container, which forwards to the VPN's DNS servers, so internal names work.
+- **Address clients connect to** is written into each client's config as its `Endpoint`. Left empty, it is
+  the host name you opened the admin page with, port 51820. Set it when devices reach this machine by
+  another name, through port forwarding, or when you change `WG_PORT`.
+- "When the VPN is down, connect directly" applies here too: off, WireGuard clients can't reach anything
+  (and get no DNS) while the VPN is down.
+- The WireGuard port is published on all addresses by default (`WG_BIND_ADDRESS`), so that other devices
+  can connect. Only clients you added, with their key, get in.
+- The host needs the `wireguard` kernel module (Linux 5.6 and later, Docker Desktop and OrbStack have it).
+- The client subnet is `10.13.13.0/24`. If that clashes with a network inside your VPN, set `WG_SUBNET`
+  on the container. Changing it breaks existing client configs: add the clients again.
 
 ## Settings
 
@@ -77,8 +98,12 @@ With Docker Compose, the rest comes from `.env` (see `.env.example`):
 | `ADMIN_PASSWORD` | required | Password for the admin page |
 | `BIND_ADDRESS` | `127.0.0.1` | Where the ports are published. `127.0.0.1` is this machine only, `0.0.0.0` is your whole network |
 | `ADMIN_PORT` / `HTTP_PORT` / `SOCKS_PORT` | 8000 / 8080 / 1080 | Ports on your machine for the admin page and the two proxies |
+| `WG_BIND_ADDRESS` / `WG_PORT` | `0.0.0.0` / 51820 | Where the WireGuard UDP port is published |
 
-Running the image without Compose, `ADMIN_PASSWORD` is optional: if it is unset, a one-off password is
+Running the image without Compose, give it what `docker-compose.yml` does:
+`--cap-add NET_ADMIN --device /dev/net/tun --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv4.conf.all.rp_filter=2`.
+Without `NET_ADMIN` and `/dev/net/tun` the VPN cannot connect, and the admin page says so.
+`ADMIN_PASSWORD` is optional: if it is unset, a one-off password is
 generated and printed in `docker logs`. The ports inside the container can be changed with `WEB_PORT`,
 `HTTP_PROXY_PORT` and `SOCKS_PROXY_PORT` (defaults 8000, 8080, 1080).
 
@@ -102,8 +127,11 @@ login completes on its own. If it needs you, you get a Bark notification.
 
 ## Security notes
 
-- Your VPN password, TOTP secret and proxy password are stored **in plain text** in `./data/config.json`
-  (readable only by root in the container). Keep the `data` folder private.
+- Your VPN password, TOTP secret and proxy password are stored **in plain text** in `./data/config.json`,
+  and the WireGuard keys, clients' private keys included, in `./data/wireguard.json` (both readable only by
+  root in the container). Keep the `data` folder private.
+- The container runs with `NET_ADMIN`, which it needs for the tun device, routes and NAT. It only
+  affects the container's own network namespace.
 - The admin page lets anyone who signs in see and use your VPN login. Set a strong `ADMIN_PASSWORD`.
 - By default the ports are published on `127.0.0.1` only. If you set `BIND_ADDRESS=0.0.0.0` to use them from
   other devices, turn on proxy authentication, and put the admin page behind HTTPS (a reverse proxy) or
@@ -111,9 +139,11 @@ login completes on its own. If it needs you, you get a Bark notification.
 
 ## Limitations
 
-- **TCP only.** The proxies support HTTP, HTTPS (`CONNECT`) and SOCKS5 `CONNECT`. There is no UDP (no
-  SOCKS5 UDP associate), so you can't route things like DNS-over-UDP tools or games through it.
-- **IPv4 inside the VPN** (an ocproxy limitation).
+- **The proxies are TCP only.** They support HTTP, HTTPS (`CONNECT`) and SOCKS5 `CONNECT`, but not SOCKS5
+  UDP associate. Use WireGuard for UDP.
+- **IPv4 only** inside the VPN, for the proxies and for WireGuard.
+- Everything goes through the VPN, even if the server only pushes routes for some networks (split
+  tunnel), as before. If the server drops traffic outside those networks, so will cisco2proxy.
 - **Host scan / posture checks (CSD)** are not set up. openconnect's `--csd-wrapper` can be passed in the extra
   arguments if you supply a wrapper script.
 - Two-factor codes must be **TOTP** (time-based). Counter-based HOTP tokens, such as Duo hardware tokens or
@@ -122,15 +152,20 @@ login completes on its own. If it needs you, you get a Bark notification.
 ## How it works
 
 ```
-your apps ──HTTP :8080 / SOCKS5 :1080──▶ cisco2proxy ─┬─SOCKS5──▶ ocproxy ══ openconnect ══▶ VPN server
-                                          (auth, DNS     │         (user-space TCP/IP stack,
-                                           passthrough)  │          VPN DNS)
-                                                         └─ VPN down: blocked, or direct to the internet
-                                                            if "connect directly" is on
+your apps ──HTTP :8080 / SOCKS5 :1080──▶ proxy ──┐
+                                                  ├─ default route ─▶ tun0 ══ openconnect ══▶ VPN server
+WireGuard clients ──UDP :51820──▶ wg0 ── NAT ─────┘     (VPN DNS)
+                                                  └─ VPN down: blocked, or out of eth0 to the internet
+                                                     if "connect directly" is on
 admin page :8000 ── settings, status, logs, streamed Chromium for web login
 ```
 
+Replies to connections that came in on `eth0` (admin page, proxies, WireGuard) are marked and routed back
+out of `eth0`, so the published ports keep working while the default route points into the VPN.
+
 - `app/vpn.py`: runs openconnect, answers its prompts, watches the tunnel, reconnects, sends notifications
+- `app/net.py`: the tun device's routes and DNS, policy routing, and the firewall / NAT rules for WireGuard
+- `app/wg.py`: the WireGuard server, its clients and a DNS forwarder (dnsmasq) for them
 - `app/sso.py`: the AnyConnect SAML (`sso-v2`) exchange
 - `app/browser.py`: the headless Chromium (Playwright), streamed over the Chrome DevTools screencast
 - `app/proxy.py`: the HTTP and SOCKS5 front end
@@ -155,7 +190,8 @@ docker run -d --name c2p-ocserv --network c2p-test --cap-add NET_ADMIN --device 
 docker run -d --name c2p-fake-sso --network c2p-test -v "$PWD/test:/test" cisco2proxy python /test/fake_sso.py
 
 docker run -d --name c2p --network c2p-test -e ADMIN_PASSWORD=test \
-  -p 8000:8000 -p 8080:8080 -p 1080:1080 cisco2proxy
+  --cap-add NET_ADMIN --device /dev/net/tun --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv4.conf.all.rp_filter=2 \
+  -p 8000:8000 -p 8080:8080 -p 1080:1080 -p 51820:51820/udp cisco2proxy
 ```
 
 Use `c2p-ocserv` or `http://c2p-fake-sso:9000` as the server address.

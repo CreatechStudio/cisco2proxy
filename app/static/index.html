@@ -27,7 +27,7 @@
     </div>
     <div class="tunnel" aria-hidden="true">
       <div class="node">Your computer</div>
-      <div class="link local"><span class="label">HTTP / SOCKS5</span><span class="line"></span></div>
+      <div class="link local"><span class="label">HTTP / SOCKS5 / WireGuard</span><span class="line"></span></div>
       <div class="node">Container</div>
       <span class="stub"></span>
       <div class="routes">
@@ -117,6 +117,22 @@
       </fieldset>
 
       <fieldset>
+        <legend>WireGuard</legend>
+        <label class="check"><input type="checkbox" name="wg_enabled">Run a WireGuard server</label>
+        <p class="hint">Devices connected with WireGuard send all their IPv4 traffic, TCP and UDP, through the VPN. The proxy settings above also apply here: while the VPN is down, their traffic is blocked unless direct connections are on.</p>
+        <label>Address clients connect to<input name="wg_endpoint" placeholder="host:port, e.g. myserver.example.com:51820"></label>
+        <p class="hint" id="wg-endpoint-hint"></p>
+        <p class="error" id="wg-error" hidden></p>
+        <div class="wg-peers" data-wg>
+          <ul id="wg-peers"></ul>
+          <div class="row tight">
+            <label>New client name<input id="wg-name" placeholder="e.g. laptop, phone" autocomplete="off"></label>
+            <button class="btn" type="button" id="btn-wg-add">Add client</button>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset>
         <legend>Bark notifications</legend>
         <p class="hint">Sent to your phone when reconnecting keeps failing, or when you need to log in on this page.</p>
         <div class="row tight">
@@ -137,6 +153,16 @@
     </section>
   </div>
 </main>
+<dialog id="wg-dialog" class="wg-dialog">
+  <h2 id="wg-dialog-title">Client configuration</h2>
+  <p class="hint">Scan the code with the WireGuard app, or import the file. It contains this client's private key: keep it private.</p>
+  <div class="wg-qr" id="wg-qr"></div>
+  <pre id="wg-conf"></pre>
+  <div class="wg-dialog-actions">
+    <button class="btn" type="button" id="btn-wg-download">Download .conf</button>
+    <button class="btn primary" type="button" id="btn-wg-close">Close</button>
+  </div>
+</dialog>
 <script src="/static/app.js"></script>
 </body>
 </html>

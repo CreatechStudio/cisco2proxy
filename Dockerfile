@@ -5,7 +5,8 @@ ENV PYTHONUNBUFFERED=1 \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openconnect ocproxy ca-certificates tini \
+ && apt-get install -y --no-install-recommends openconnect ca-certificates tini \
+    iproute2 iptables wireguard-tools dnsmasq-base \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -15,8 +16,9 @@ RUN pip install --no-cache-dir -r requirements.txt \
  && rm -rf /var/lib/apt/lists/*
 
 COPY app/ .
+RUN chmod +x tunscript.sh
 
 VOLUME /data
-EXPOSE 8000 8080 1080
+EXPOSE 8000 8080 1080 51820/udp
 ENTRYPOINT ["tini", "--"]
 CMD ["python", "main.py"]

@@ -9,7 +9,7 @@ async def push(bark_url, title, body):
         return False
     url = f"{bark_url.rstrip('/')}/{quote(title, safe='')}/{quote(body, safe='')}"
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as s:
-        async with s.get(url, params={"group": "cisco2proxy"}) as r:
+        async with s.get(url, params={"group": "cisco2proxy", "level": "timeSensitive"}) as r:
             if r.status != 200:
                 raise RuntimeError(f"Bark returned HTTP {r.status}: {(await r.text())[:200]}")
     return True

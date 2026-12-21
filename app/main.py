@@ -13,8 +13,10 @@ import bark
 import config
 import totp
 from browser import RemoteBrowser
+from net import net
 from proxy import ProxyServer
 from vpn import VPNManager
+from wg import wireguard
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 log = logging.getLogger("main")
@@ -115,6 +117,9 @@ async def post_config(request):
         config.update(await request.json())
     except (ValueError, TypeError) as e:
         return web.json_response({"error": str(e)}, status=400)
+    cfg = config.get()
+    await net.set_fallback(cfg["fallback_direct"])
+    await wireguard.apply()
     await broadcast(vpn.status())
     msg = "Saved" + (". Takes effect on the next reconnect." if vpn.desired else ".")
     return web.json_response({"ok": True, "message": msg, "config": config.public()})
@@ -165,6 +170,31 @@ async def post_bark_test(request):
     return web.json_response({"ok": True})
 
 
+async def get_wg(request):
+    return web.json_response(await wireguard.status())
+
+
+async def post_wg_peer(request):
+    body = await request.json() if request.can_read_body else {}
+    try:
+        peer_id = await wireguard.add_peer(str(body.get("name", "")))
+    except ValueError as e:
+        return web.json_response({"error": str(e)}, status=400)
+    return web.json_response({"ok": True, "id": peer_id})
+
+
+async def delete_wg_peer(request):
+    await wireguard.delete_peer(request.match_info["id"])
+    return web.json_response({"ok": True})
+
+
+async def get_wg_peer_config(request):
+    try:
+        return web.json_response(await wireguard.client_config(request.match_info["id"], request.url.host))
+    except KeyError:
+        raise web.HTTPNotFound()
+
+
 async def ws_handler(request):
     ws = web.WebSocketResponse(heartbeat=30, max_msg_size=4 * 1024 * 1024)
     await ws.prepare(request)
@@ -189,8 +219,11 @@ async def ws_handler(request):
 
 async def on_startup(app):
     config.load()
-    await ProxyServer(config.get).start(HTTP_PROXY_PORT, SOCKS_PROXY_PORT)
     cfg = config.get()
+    net.fallback_direct = cfg["fallback_direct"]
+    await net.init()
+    await wireguard.apply()
+    await ProxyServer(config.get, lambda: vpn.state == "connected").start(HTTP_PROXY_PORT, SOCKS_PROXY_PORT)
     if cfg["auto_connect"] and cfg["server"]:
         try:
             await vpn.start()
@@ -200,6 +233,7 @@ async def on_startup(app):
 
 async def on_cleanup(app):
     await vpn.stop()
+    await wireguard.stop()
 
 
 def make_app():
@@ -215,6 +249,10 @@ def make_app():
     app.router.add_post("/api/disconnect", post_disconnect)
     app.router.add_post("/api/totp", post_totp)
     app.router.add_post("/api/bark/test", post_bark_test)
+    app.router.add_get("/api/wg", get_wg)
+    app.router.add_post("/api/wg/peers", post_wg_peer)
+    app.router.add_delete("/api/wg/peers/{id}", delete_wg_peer)
+    app.router.add_get("/api/wg/peers/{id}/config", get_wg_peer_config)
     app.router.add_get("/ws", ws_handler)
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)
