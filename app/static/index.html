@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>cisco2proxy</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <h1>cisco2proxy</h1>
+  <form method="post" action="/logout"><button class="btn small" type="submit">Sign out</button></form>
+</header>
+
+<main>
+  <section class="status" id="status" data-state="idle" data-direct="blocked" data-flow="none" aria-live="polite">
+    <div class="status-main">
+      <span class="dot" aria-hidden="true"></span>
+      <div>
+        <div class="state-text" id="state-text">Not connected</div>
+        <div class="state-detail" id="state-detail">Fill in the settings below, then connect.</div>
+      </div>
+    </div>
+    <div class="status-actions">
+      <button class="btn primary" id="btn-connect">Connect</button>
+      <button class="btn" id="btn-disconnect" hidden>Disconnect</button>
+    </div>
+    <div class="tunnel" aria-hidden="true">
+      <div class="node">Your computer</div>
+      <div class="link local"><span class="label">HTTP / SOCKS5</span><span class="line"></span></div>
+      <div class="node">Container</div>
+      <span class="stub"></span>
+      <div class="routes">
+        <div class="route vpn">
+          <span class="fork"></span>
+          <div class="link"><span class="label" id="tun-ip">VPN</span><span class="line"></span></div>
+          <div class="node" id="tun-server">VPN server</div>
+        </div>
+        <div class="route direct">
+          <span class="fork"></span>
+          <div class="link"><span class="label" id="tun-direct">Blocked</span><span class="line"></span></div>
+          <div class="node">Internet</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="browser" id="browser" hidden>
+    <div class="browser-head">
+      <h2>Web login</h2>
+      <p class="hint">Log in in the window below, clicking and typing as in a normal browser. It closes by itself once the login is done.</p>
+    </div>
+    <div class="browser-bar">
+      <button class="btn small" id="br-back">Back</button>
+      <button class="btn small" id="br-reload">Reload</button>
+      <span class="url" id="br-url"></span>
+    </div>
+    <div class="screen-wrap" id="screen-wrap">
+      <img id="screen" alt="Remote browser" draggable="false">
+      <div class="screen-wait" id="screen-wait">Opening the login page…</div>
+      <textarea id="kbd" class="kbd" aria-label="Type into the remote browser" autocomplete="off"
+        autocapitalize="off" spellcheck="false"></textarea>
+    </div>
+  </section>
+
+  <div class="columns">
+    <form id="cfg" class="settings" autocomplete="off">
+      <fieldset>
+        <legend>Server</legend>
+        <label>Address<input name="server" placeholder="vpn.example.edu or https://vpn.example.edu/group-path" required></label>
+        <label>Group<input name="group" placeholder="Leave empty if the server doesn't ask for one"></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Login</legend>
+        <div class="segmented" role="radiogroup" aria-label="Login method">
+          <label><input type="radio" name="auth_mode" value="password"><span>Username and password</span></label>
+          <label><input type="radio" name="auth_mode" value="sso"><span>Web login (SSO)</span></label>
+        </div>
+        <div data-mode="password">
+          <label>Username<input name="username"></label>
+          <label>Password<input name="password" type="password"></label>
+          <label>Two-factor secret
+            <input name="totp_secret" type="password" placeholder="Base32 secret or otpauth:// link. Leave empty if not needed">
+          </label>
+          <div class="totp" id="totp" hidden>
+            <span class="totp-code" id="totp-code">------</span>
+            <span class="totp-bar"><span id="totp-left"></span></span>
+            <span class="hint" id="totp-hint"></span>
+          </div>
+        </div>
+        <div data-mode="sso">
+          <p class="hint">When you connect, a browser window opens on this page. Log in there with your school's or company's sign-in page, whatever it looks like. The login is remembered in the container, so a reconnect finishes by itself while that login is still valid.</p>
+          <label>Wait for the login for up to (seconds)<input name="sso_login_timeout" type="number" min="30"></label>
+        </div>
+        <label>Extra openconnect arguments<input name="extra_args" placeholder="e.g. --servercert pin-sha256:…"></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Reconnect</legend>
+        <div class="row">
+          <label>Retries before giving up<input name="max_retries" type="number" min="0"></label>
+          <label>Seconds between retries<input name="retry_interval" type="number" min="1"></label>
+        </div>
+        <label class="check"><input type="checkbox" name="auto_connect">Connect when the container starts</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Proxy</legend>
+        <label class="check"><input type="checkbox" name="fallback_direct">When the VPN is down, connect directly instead of blocking</label>
+        <p class="hint">Off: while the VPN is not connected, the proxy refuses every connection, so nothing leaves outside the VPN. On: it connects straight from this machine's own network instead. Internal names won't resolve then, and the traffic is not protected by the VPN.</p>
+        <label class="check"><input type="checkbox" name="proxy_auth">Require a username and password</label>
+        <div class="row" data-proxy-auth>
+          <label>Proxy username<input name="proxy_user"></label>
+          <label>Proxy password<input name="proxy_pass" type="password"></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Bark notifications</legend>
+        <p class="hint">Sent to your phone when reconnecting keeps failing, or when you need to log in on this page.</p>
+        <div class="row tight">
+          <label>Bark URL<input name="bark_url" type="password" placeholder="https://api.day.app/yourkey"></label>
+          <button class="btn" type="button" id="btn-bark">Send a test</button>
+        </div>
+      </fieldset>
+
+      <div class="save-bar">
+        <button class="btn primary" type="submit">Save settings</button>
+        <span class="hint" id="save-msg" role="status"></span>
+      </div>
+    </form>
+
+    <section class="logs">
+      <h2>Log</h2>
+      <ol id="logs"></ol>
+    </section>
+  </div>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

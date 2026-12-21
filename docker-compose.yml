@@ -1,0 +1,15 @@
+# Settings come from a .env file next to this one: cp .env.example .env
+services:
+  cisco2proxy:
+    build: .
+    image: cisco2proxy
+    container_name: cisco2proxy
+    restart: unless-stopped
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${ADMIN_PORT:-8000}:8000"   # admin web page
+      - "${BIND_ADDRESS:-127.0.0.1}:${HTTP_PORT:-8080}:8080"    # HTTP proxy
+      - "${BIND_ADDRESS:-127.0.0.1}:${SOCKS_PORT:-1080}:1080"   # SOCKS5 proxy
+    volumes:
+      - ./data:/data
