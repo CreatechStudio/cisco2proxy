@@ -11,6 +11,7 @@ from aiohttp import WSMsgType, web
 
 import bark
 import config
+import schools
 import totp
 from browser import RemoteBrowser
 from net import net
@@ -109,7 +110,7 @@ async def index(request):
 
 
 async def get_config(request):
-    return web.json_response({"config": config.public()})
+    return web.json_response({"config": config.public(), "schools": schools.public()})
 
 
 async def post_config(request):

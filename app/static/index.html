@@ -67,7 +67,8 @@
     <form id="cfg" class="settings" autocomplete="off">
       <fieldset>
         <legend>Server</legend>
-        <label>Address<input name="server" placeholder="vpn.example.edu or https://vpn.example.edu/group-path" required></label>
+        <label>Address<select id="school"><option value="">Custom address…</option></select></label>
+        <label id="custom-server">Custom address<input name="server" placeholder="vpn.example.edu or https://vpn.example.edu/group-path" required></label>
         <label>Group<input name="group" placeholder="Leave empty if the server doesn't ask for one"></label>
       </fieldset>
 
@@ -77,9 +78,13 @@
           <label><input type="radio" name="auth_mode" value="password"><span>Username and password</span></label>
           <label><input type="radio" name="auth_mode" value="sso"><span>Web login (SSO)</span></label>
         </div>
-        <div data-mode="password">
+        <p class="hint" data-mode="sso">When you connect, a browser window opens on this page. Log in there with your school's or company's sign-in page, whatever it looks like. The login is remembered in the container, so a reconnect finishes by itself while that login is still valid.</p>
+        <p class="hint" id="school-hint"></p>
+        <div id="credentials">
           <label>Username<input name="username"></label>
           <label>Password<input name="password" type="password"></label>
+        </div>
+        <div data-mode="password">
           <label>Two-factor secret
             <input name="totp_secret" type="password" placeholder="Base32 secret or otpauth:// link. Leave empty if not needed">
           </label>
@@ -90,7 +95,10 @@
           </div>
         </div>
         <div data-mode="sso">
-          <p class="hint">When you connect, a browser window opens on this page. Log in there with your school's or company's sign-in page, whatever it looks like. The login is remembered in the container, so a reconnect finishes by itself while that login is still valid.</p>
+          <div id="bypass">
+            <label>Duo bypass codes<textarea name="bypass_codes" rows="3" autocomplete="off" spellcheck="false" placeholder="One per line. Leave empty to approve a push on your phone"></textarea></label>
+            <p class="hint"><span id="bypass-left"></span> Each code works once and is deleted here when used. To add more, type them on new lines below the dots. Schools such as U of T advise against keeping these codes on a computer.</p>
+          </div>
           <label>Wait for the login for up to (seconds)<input name="sso_login_timeout" type="number" min="30"></label>
         </div>
         <label>Extra openconnect arguments<input name="extra_args" placeholder="e.g. --servercert pin-sha256:…"></label>

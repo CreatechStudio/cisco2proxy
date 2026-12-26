@@ -19,6 +19,22 @@ async function api(path, body, method = "POST") {
 }
 
 // ---------------- settings form ----------------
+let schools = [];  // from app/schools.py: servers whose web login is filled in automatically
+const schoolSelect = $("#school");
+
+function schoolFor(server) {
+  let host;
+  try { host = new URL(server.includes("://") ? server : `https://${server}`).hostname; } catch { return undefined; }
+  return schools.find((s) => host === s.domain || host.endsWith(`.${s.domain}`));
+}
+
+schoolSelect.addEventListener("change", () => {
+  form.elements.server.value = schoolSelect.value;
+  if (schoolSelect.value) form.querySelector("[name=auth_mode][value=sso]").checked = true;
+  syncForm();
+  if (!schoolSelect.value) form.elements.server.focus();
+});
+
 function fillForm(cfg) {
   for (const el of form.elements) {
     if (!el.name || !(el.name in cfg)) continue;
@@ -26,6 +42,7 @@ function fillForm(cfg) {
     else if (el.type === "radio") el.checked = el.value === cfg[el.name];
     else el.value = cfg[el.name];
   }
+  schoolSelect.value = schools.some((s) => s.server === cfg.server) ? cfg.server : "";
   dirty = false;
   syncForm();
 }
@@ -45,6 +62,11 @@ function readForm() {
 function syncForm() {
   const mode = form.querySelector("[name=auth_mode]:checked")?.value || "password";
   for (const el of form.querySelectorAll("[data-mode]")) el.hidden = el.dataset.mode !== mode;
+  const school = mode === "sso" ? schoolFor(form.elements.server.value.trim()) : undefined;
+  $("#custom-server").hidden = !!schoolSelect.value;
+  $("#credentials").hidden = mode === "sso" && !school;
+  $("#bypass").hidden = $("#school-hint").hidden = !school;
+  if (school) $("#school-hint").textContent = `${school.name}: fill in the fields below and the login is done for you, also after a drop.`;
   form.querySelector("[data-proxy-auth]").hidden = !form.elements.proxy_auth.checked;
   $("#wg-endpoint-hint").textContent = form.elements.wg_endpoint.value.trim() ? ""
     : `Empty: clients use ${location.hostname}:51820. Set this if they reach this machine by another name, or through a different port.`;
@@ -220,6 +242,7 @@ function renderStatus() {
   $("#tun-direct").textContent = up ? (s.fallback_direct ? "Direct if the VPN drops" : "Blocked if the VPN drops")
     : s.fallback_direct ? "Direct, not through the VPN" : "Blocked";
   $("#tun-server").textContent = s.server || "VPN server";
+  $("#bypass-left").textContent = `${s.bypass_codes_left ?? 0} left.`;
   const running = s.desired || !["idle", "failed"].includes(s.state);
   $("#btn-connect").hidden = running;
   $("#btn-disconnect").hidden = !running;
@@ -296,6 +319,8 @@ function connectWs(delay = 1000) {
 
 (async () => {
   const r = await api("/api/config");
+  schools = r.schools;
+  schoolSelect.prepend(...schools.map((s) => new Option(s.name, s.server)));
   fillForm(r.config);
   connectWs();
   loadWg();

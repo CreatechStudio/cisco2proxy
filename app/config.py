@@ -1,13 +1,14 @@
 """Settings storage. Kept in /data/config.json (a volume) and written as soon as they are saved in the web UI."""
 import json
 import os
+import re
 import threading
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
 
 # Shown masked in the web UI; if the mask comes back unchanged, the stored value is kept.
-SECRET_FIELDS = ("password", "totp_secret", "proxy_pass", "bark_url")
+SECRET_FIELDS = ("password", "totp_secret", "bypass_codes", "proxy_pass", "bark_url")
 MASK = "\u2022" * 8
 
 DEFAULTS = {
@@ -17,6 +18,7 @@ DEFAULTS = {
     "username": "",
     "password": "",
     "totp_secret": "",         # base32 secret or otpauth:// URI
+    "bypass_codes": "",        # school web login (schools.py): unused Duo bypass codes, one per line
     "extra_args": "",          # extra openconnect arguments, e.g. --servercert pin-sha256:...
     "auto_connect": False,     # connect when the container starts
     "max_retries": 5,          # consecutive failures before giving up and sending a push
@@ -62,7 +64,6 @@ def public():
 
 
 def update(data):
-    global _config
     with _lock:
         cfg = get()
         for k in DEFAULTS:
@@ -71,6 +72,8 @@ def update(data):
             v = data[k]
             if k in SECRET_FIELDS and v == MASK:
                 continue
+            if k == "bypass_codes":  # codes typed below the mask are added to the stored ones
+                v = str(v).replace(MASK, cfg[k])
             if k in INT_FIELDS:
                 v = max(0, int(v))
             elif k in BOOL_FIELDS:
@@ -80,11 +83,29 @@ def update(data):
             cfg[k] = v
         if cfg["auth_mode"] not in ("password", "sso"):
             raise ValueError("auth_mode must be 'password' or 'sso'")
-        os.makedirs(DATA_DIR, exist_ok=True)
-        tmp = CONFIG_PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, CONFIG_PATH)
-        _config = cfg
+        _write(cfg)
         return cfg
+
+
+def _write(cfg):
+    global _config
+    os.makedirs(DATA_DIR, exist_ok=True)
+    tmp = CONFIG_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, CONFIG_PATH)
+    _config = cfg
+
+
+def bypass_codes():
+    codes = (re.sub(r"\s", "", c) for c in re.split(r"[\n,]", _config["bypass_codes"]))
+    return [c for c in codes if c]
+
+
+def take_bypass_code():
+    """Remove the next code from the settings. Returns (code, how many are left)."""
+    with _lock:
+        code, *rest = bypass_codes()
+        _write({**_config, "bypass_codes": "\n".join(rest)})
+        return code, len(rest)

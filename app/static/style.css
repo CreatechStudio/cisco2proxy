@@ -108,11 +108,11 @@ fieldset { border: 0; border-bottom: 1px solid var(--line); margin: 0; padding: 
 legend { font-weight: 600; font-size: 15px; padding: 0; margin-bottom: 4px; float: left; width: 100%; }
 legend + * { clear: both; }
 label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
-input:not([type=radio]):not([type=checkbox]) {
+input:not([type=radio]):not([type=checkbox]), .settings textarea, .settings select {
   font: inherit; font-size: 14px; color: var(--ink); padding: 8px 10px; width: 100%;
   border: 1px solid var(--line); border-radius: 6px; background: #FBFCFD;
 }
-input:focus { border-color: var(--action); outline: none; }
+input:focus, .settings textarea:focus, .settings select:focus { border-color: var(--action); outline: none; }
 label.check { display: flex; gap: 8px; align-items: center; color: var(--ink); font-size: 14px; }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .row.tight { grid-template-columns: 1fr auto; align-items: end; }
@@ -123,7 +123,7 @@ label.check { display: flex; gap: 8px; align-items: center; color: var(--ink); f
 .segmented span { display: block; padding: 7px 16px; font-size: 14px; color: var(--ink); cursor: pointer; }
 .segmented input:checked + span { background: var(--ink); color: #fff; }
 .segmented input:focus-visible + span { outline: 3px solid color-mix(in srgb, var(--action) 45%, transparent); }
-[data-mode] { display: grid; gap: 12px; }
+[data-mode], #credentials, #bypass { display: grid; gap: 12px; }
 
 .totp { display: flex; align-items: center; gap: 12px; }
 .totp-code { font-size: 26px; font-weight: 600; letter-spacing: .12em; font-variant-numeric: tabular-nums; }

@@ -12,7 +12,7 @@ import logging
 import os
 import time
 
-from playwright.async_api import async_playwright
+from playwright.async_api import Error as PlaywrightError, async_playwright
 
 log = logging.getLogger("browser")
 
@@ -135,8 +135,9 @@ class RemoteBrowser:
             await self.broadcast({"type": "frame", "data": self.last_frame})
 
     # ---------- login ----------
-    async def login(self, login_url, final_url, cookie_names, err_name, timeout, on_manual_needed):
-        """Open the SSO login page and wait for the server to set the token cookie. Returns the token."""
+    async def login(self, login_url, final_url, cookie_names, err_name, timeout, on_manual_needed, autofill):
+        """Open the SSO login page and wait for the server to set the token cookie. Returns the token.
+        autofill, if any, is a schools.SchoolLogin; its step(page) is called on every round."""
         async with self._lock:
             await self._ensure()
             for n in cookie_names + [err_name]:  # drop the previous login's token so a stale value is never used
@@ -156,12 +157,20 @@ class RemoteBrowser:
                             return c["value"]
                         if c["name"] == err_name and c["value"]:
                             raise BrowserLoginError(f"server reported an SSO login error: {c['value']}")
+                    if autofill:
+                        try:
+                            await autofill.step(self.page)
+                        except PlaywrightError as e:  # e.g. the page navigated away meanwhile; look again next round
+                            log.debug("autofill: %r", e)
                     elapsed = time.monotonic() - start
                     if elapsed > timeout:
                         raise BrowserLoginError(f"web login was not completed within {timeout} seconds")
-                    if not notified and elapsed > 20:  # not done by itself after 20 s: a person has to log in
+                    # no progress by itself for 20 s, or Duo waits for the phone: a person has to act
+                    idle = time.monotonic() - max(start, autofill.last_action if autofill else 0)
+                    push = bool(autofill and autofill.needs_push)
+                    if not notified and (push or idle > 20):
                         notified = True
-                        await on_manual_needed()
+                        await on_manual_needed(push)
                     await asyncio.sleep(0.5)
             finally:
                 self.logging_in = False

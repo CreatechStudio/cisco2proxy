@@ -11,10 +11,12 @@ import time
 
 import bark
 import config
+import schools
 import sso
 import totp
 from net import NetError, net
 from browser import BrowserLoginError
+from schools import LoginRejected
 
 log = logging.getLogger("vpn")
 
@@ -51,7 +53,7 @@ class VPNManager:
             "connected_since": self.connected_since, "failures": self.failures,
             "max_retries": cfg["max_retries"], "last_error": self.last_error,
             "auth_mode": cfg["auth_mode"], "server": cfg["server"], "fallback_direct": cfg["fallback_direct"],
-            "net_error": net.error,
+            "net_error": net.error, "bypass_codes_left": len(config.bypass_codes()),
         }
 
     async def _set(self, state, **kw):
@@ -130,7 +132,7 @@ class VPNManager:
                     connected_for, last_line = await self._attempt(cfg)
                     err = (f"VPN connection dropped after {int(connected_for)} s" if connected_for
                            else f"could not connect: {last_line or 'openconnect exited'}")
-                except FatalError as e:
+                except (FatalError, LoginRejected) as e:
                     err, fatal = str(e), True
                 except (sso.SSOError, BrowserLoginError, OSError) as e:
                     err = str(e)
@@ -219,12 +221,20 @@ class VPNManager:
         await self._set("waiting_login")
         await self.log("SSO: opening the web login (finishes by itself if the IdP session is still valid)")
 
-        async def manual():
+        cfg = config.get()
+        school = schools.for_server(cfg["server"])
+        autofill = school(cfg["username"], cfg["password"], self.log) if school else None
+
+        async def manual(push):
+            if push:
+                await self.log("Duo: approve the push on your phone")
+                return await self.notify("cisco2proxy: approve the Duo push",
+                                         "The VPN is logging in. If Duo asks for a number, it is on the admin page")
             await self.log("SSO: log in by hand in the admin page")
             await self.notify("cisco2proxy: login needed", "Open the admin page to finish the VPN login")
 
         return await self.browser.login(login_url, final_url, names, err_name,
-                                        config.get()["sso_login_timeout"], manual)
+                                        cfg["sso_login_timeout"], manual, autofill)
 
 
 class _Session:

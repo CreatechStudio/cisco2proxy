@@ -16,6 +16,8 @@ proxies cannot.
 - **Web login (SSO)** for servers that send you to a sign-in page. A real Chromium runs in the container,
   and its window is streamed to the admin page. You log in there as in a normal browser, so it works with
   any identity provider, including custom in-house ones, Duo prompts and so on.
+- **University of Toronto (UTORvpn) login without you**: fills in the UTORid and password, and passes Duo with
+  a stored bypass code or a push to your phone.
 - **Automatic reconnect** with a retry limit. When it gives up, or when a web login needs you, it sends a
   **[Bark](https://github.com/Finb/Bark) push notification** to your phone.
 - **HTTP and SOCKS5 proxies**, with optional username and password. Hostnames are resolved by the VPN's DNS,
@@ -80,7 +82,7 @@ Everything except the admin password is set on the admin page and stored in `./d
 
 | Setting | Notes |
 |---|---|
-| Address | `vpn.example.edu`, or a full URL with a group path such as `https://vpn.example.edu/staff` |
+| Address | Pick your school if it is listed, or **Custom address**: `vpn.example.edu`, or a full URL with a group path such as `https://vpn.example.edu/staff` |
 | Group | The login group, if the server asks you to pick one |
 | Login | **Username and password**, or **Web login (SSO)** |
 | Two-factor secret | A base32 TOTP secret, or an `otpauth://` link from the QR code. The page shows the current code so you can check it against your authenticator app |
@@ -125,9 +127,33 @@ closed once the VPN session is obtained, so it takes no memory while the VPN is 
 kept and put back when it starts again. If the VPN drops and your identity provider still remembers you, the
 login completes on its own. If it needs you, you get a Bark notification.
 
+### University of Toronto
+
+Pick **University of Toronto** as the address and fill in your UTORid and password. Any other server in
+`utoronto.ca`, entered as a custom address with **Web login (SSO)**, gets the same login.
+On each login, including after a drop, cisco2proxy signs in on U of T's page and then handles Duo:
+
+- **With bypass codes** (from <https://bypass.utormfa.utoronto.ca>, one per line): it uses one and tells Duo to
+  trust this browser. U of T remembers a trusted browser for 24 hours, so expect about one code per day of
+  reconnecting. Each code works once. It is deleted from the settings just before it is sent.
+- **Without codes**, or once they run out: Duo pushes to your phone and you get a Bark notification. Approve
+  the push. If Duo asks for a number, it is shown on the admin page.
+
+If the password or a code is refused, it stops and notifies you, so that retries don't lock the account or use
+up the codes. The password is only typed into `idpz.utorauth.utoronto.ca`, and codes only into `duosecurity.com`.
+
+U of T tells users not to save bypass codes on a computer: with the password and codes in one place, whoever
+reads `./data/config.json` can log in as you. Leave the codes empty if that is not acceptable.
+
+### Adding a school
+
+Schools are defined in `app/schools.py`. Subclass `SchoolLogin` with the school's name, VPN address, domain,
+sign-in host and the CSS selectors of its login form, and add the class to `SCHOOLS`. It then shows up in the
+address list. The Duo step is shared.
+
 ## Security notes
 
-- Your VPN password, TOTP secret and proxy password are stored **in plain text** in `./data/config.json`,
+- Your VPN password, TOTP secret, Duo bypass codes and proxy password are stored **in plain text** in `./data/config.json`,
   and the WireGuard keys, clients' private keys included, in `./data/wireguard.json` (both readable only by
   root in the container). Keep the `data` folder private.
 - The container runs with `NET_ADMIN`, which it needs for the tun device, routes and NAT. It only
@@ -167,6 +193,7 @@ out of `eth0`, so the published ports keep working while the default route point
 - `app/net.py`: the tun device's routes and DNS, policy routing, and the firewall / NAT rules for WireGuard
 - `app/wg.py`: the WireGuard server, its clients and a DNS forwarder (dnsmasq) for them
 - `app/sso.py`: the AnyConnect SAML (`sso-v2`) exchange
+- `app/schools.py`: fills in the sign-in page and Duo for the schools it knows
 - `app/browser.py`: the headless Chromium (Playwright), streamed over the Chrome DevTools screencast
 - `app/proxy.py`: the HTTP and SOCKS5 front end
 - `app/main.py`: the admin page, API and WebSocket
@@ -195,6 +222,12 @@ docker run -d --name c2p --network c2p-test -e ADMIN_PASSWORD=test \
 ```
 
 Use `c2p-ocserv` or `http://c2p-fake-sso:9000` as the server address.
+
+The school logins are tested against fake copies of the U of T and Duo pages, without network access:
+
+```bash
+docker run --rm --network none -v "$PWD/test:/test" cisco2proxy python /test/test_schools.py
+```
 
 ## License
 
