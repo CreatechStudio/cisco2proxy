@@ -28,6 +28,15 @@ SOCKS_PROXY_PORT = int(os.environ.get("SOCKS_PROXY_PORT", 1080))
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 COOKIE = "c2p_session"
 
+
+def _versioned(html):
+    """Add a content hash to the static URLs, so browsers and CDNs don't serve old files after an update."""
+    for name in ("app.js", "style.css"):
+        with open(os.path.join(STATIC, name), "rb") as f:
+            html = html.replace(f"/static/{name}", f"/static/{name}?v={hashlib.sha256(f.read()).hexdigest()[:8]}")
+    return html
+
+
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 if not ADMIN_PASSWORD:
     ADMIN_PASSWORD = secrets.token_urlsafe(12)
@@ -77,12 +86,12 @@ async def auth_mw(request, handler):
     raise web.HTTPFound("/login")
 
 
-LOGIN_HTML = """<!doctype html><html lang="en"><meta charset="utf-8">
+LOGIN_HTML = _versioned("""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>cisco2proxy sign in</title>
 <link rel="stylesheet" href="/static/style.css"><body class="login-page">
 <form method="post" class="login-card"><h1>cisco2proxy</h1>{err}
 <label>Admin password<input type="password" name="password" autofocus autocomplete="current-password"></label>
-<button class="btn primary" type="submit">Sign in</button></form></body></html>"""
+<button class="btn primary" type="submit">Sign in</button></form></body></html>""")
 
 
 async def login_page(request):
@@ -106,7 +115,8 @@ async def logout(request):
 
 # ---------------- API ----------------
 async def index(request):
-    return web.FileResponse(os.path.join(STATIC, "index.html"))
+    with open(os.path.join(STATIC, "index.html"), encoding="utf-8") as f:
+        return web.Response(text=_versioned(f.read()), content_type="text/html", headers={"Cache-Control": "no-cache"})
 
 
 async def get_config(request):
