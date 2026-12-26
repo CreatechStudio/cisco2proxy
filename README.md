@@ -122,6 +122,10 @@ to get an account locked. Fix the setting and connect again.
 Chromium, and shows it on the admin page. When the server sets its login token in the browser,
 cisco2proxy trades it for a VPN session and hands that to openconnect.
 
+When the connection drops, cisco2proxy first reconnects with the same VPN session, which needs no login. Only
+if the server refuses it (expired, or ended on the server) does it log in again. The session is kept in memory,
+so **Disconnect** and restarting the container end it.
+
 The browser profile is kept in `./data/browser-profile`. The browser only runs during the login and is
 closed once the VPN session is obtained, so it takes no memory while the VPN is up; its session cookies are
 kept and put back when it starts again. If the VPN drops and your identity provider still remembers you, the
@@ -131,7 +135,7 @@ login completes on its own. If it needs you, you get a Bark notification.
 
 Pick **University of Toronto** as the address and fill in your UTORid and password. Any other server in
 `utoronto.ca`, entered as a custom address with **Web login (SSO)**, gets the same login.
-On each login, including after a drop, cisco2proxy signs in on U of T's page and then handles Duo:
+On each login, including after a drop when the old VPN session can't be reused, cisco2proxy signs in on U of T's page and then handles Duo:
 
 - **With bypass codes** (from <https://bypass.utormfa.utoronto.ca>, one per line): it uses one and tells Duo to
   trust this browser. U of T remembers a trusted browser for 24 hours, so expect about one code per day of
@@ -222,6 +226,14 @@ docker run -d --name c2p --network c2p-test -e ADMIN_PASSWORD=test \
 ```
 
 Use `c2p-ocserv` or `http://c2p-fake-sso:9000` as the server address.
+
+`test/test_reconnect.py` checks drops and session reuse against `c2p-ocserv`:
+
+```bash
+docker run --rm --network c2p-test --cap-add NET_ADMIN --device /dev/net/tun \
+  --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv4.conf.all.rp_filter=2 \
+  -v "$PWD/test:/test" cisco2proxy python /test/test_reconnect.py
+```
 
 The school logins are tested against fake copies of the U of T and Duo pages, without network access:
 

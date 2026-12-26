@@ -43,6 +43,7 @@ class VPNManager:
         self.logs = collections.deque(maxlen=500)
         self._task = None
         self._proc = None
+        self._sso = None  # (settings it was made with, server, cookie) of the last web login, to reconnect without a new one
         self.last_totp = None  # servers usually refuse a code that was already used
 
     # ---------- status and log ----------
@@ -104,6 +105,7 @@ class VPNManager:
                 pass
             self._task = None
         await self._kill()
+        self._sso = None
         await net.tun_down()
         await self.browser.close()
         await self._set("idle", ip=None, connected_since=None)
@@ -113,6 +115,7 @@ class VPNManager:
         p = self._proc
         if not p or p.returncode is not None:
             return
+        self._sso = None  # logged out below, so the cookie is of no more use
         try:
             os.killpg(p.pid, signal.SIGTERM)  # on SIGTERM openconnect logs the session out
             await asyncio.wait_for(p.wait(), 8)
@@ -165,11 +168,17 @@ class VPNManager:
     async def _attempt(self, cfg):
         """Connect once. Returns (seconds the tunnel was up, 0 if never; openconnect's last output line)."""
         cmd = ["openconnect", "--protocol=anyconnect", "--interface", "tun0", "--script", TUNSCRIPT]
-        cookie = None
+        cookie, reused = None, False
         server = cfg["server"]
         if cfg["auth_mode"] == "sso":
-            await self._set("authenticating")
-            server, cookie = await sso.authenticate(cfg["server"], cfg["group"], self._browser_login, self.log)
+            made_with = (cfg["server"], cfg["group"], cfg["username"])
+            reused = self._sso is not None and self._sso[0] == made_with
+            if reused:
+                await self.log("SSO: reconnecting with the previous VPN session")
+            else:
+                await self._set("authenticating")
+                self._sso = (made_with, *await sso.authenticate(cfg["server"], cfg["group"], self._browser_login, self.log))
+            _, server, cookie = self._sso
             cmd += ["--cookie-on-stdin", "--useragent", sso.USER_AGENT]
         else:
             cmd += ["--user", cfg["username"]]
@@ -198,6 +207,11 @@ class VPNManager:
         connected_for = time.time() - self.connected_since if self.connected_since else 0
         await self.log(f"openconnect exited (code {proc.returncode})")
         self.connected_since = None
+        if session.reached_server and connected_for < STABLE_SECONDS:  # not a network problem: don't rely on this session
+            self._sso = None
+            if reused and not connected_for:
+                await self.log("SSO: the server no longer accepts the previous session, logging in again")
+                return await self._attempt(cfg)
         return connected_for, session.last_line
 
     async def _tun_event(self, info):
@@ -215,7 +229,7 @@ class VPNManager:
         elif info["reason"] == "disconnect":
             await net.tun_down()
             if self.state == "connected":
-                await self._set("connecting", connected_since=None)
+                await self._set("connecting")  # connected_since is still needed to tell how long it was up
 
     async def _browser_login(self, login_url, final_url, names, err_name):
         await self._set("waiting_login")
@@ -245,6 +259,7 @@ class _Session:
         self.fatal = None
         self.password_sent = False
         self.answers = 0
+        self.reached_server = False
         self.last_line = ""
 
     async def read_output(self):
@@ -274,6 +289,8 @@ class _Session:
         await self.mgr.log(f"[openconnect] {line}")
         if not line.startswith(("Failed to complete authentication", "Failed to open HTTPS connection")):
             self.last_line = line.strip()  # keep the specific reason, not openconnect's generic last words
+        if line.startswith("Connected to HTTPS on"):
+            self.reached_server = True
         if m := IP_RE.search(line):
             self.mgr.ip = m.group(1)
         if "Login failed" in line or "Authentication failed" in line:
